@@ -1,0 +1,16 @@
+# Ignore the complete extracted dataset
+Onera Satellite Change Detection dataset - Images/
+
+# Ignore Python temporary files
+__pycache__/
+*.pyc
+
+# Ignore virtual environments
+venv/
+.venv/
+
+# Ignore generated output images
+outputs/
+
+# Ignore temporary files
+*.tmp

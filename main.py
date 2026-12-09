@@ -10,8 +10,7 @@ from skimage.metrics import structural_similarity
 # 1. PATHS AND SETTINGS
 # ----------------------------------
 
-DATASET_DIR = "Onera Satellite Change Detection dataset - Images"
-SAMPLE_DIR = os.path.join(DATASET_DIR, "test_000")
+SAMPLE_DIR = "data/sample"
 OUTPUT_DIR = "outputs"
 
 MIN_AREA = 5
