@@ -1,0 +1,5 @@
+Actual / Predicted,Vegetation,Built-up,Bare land,Water
+Vegetation,66,43,2,0
+Built-up,23,210,1,0
+Bare land,0,9,9,1
+Water,0,2,0,1
