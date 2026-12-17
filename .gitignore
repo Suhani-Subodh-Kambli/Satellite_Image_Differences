@@ -4,13 +4,14 @@ Onera Satellite Change Detection dataset - Images/
 # Ignore Python temporary files
 __pycache__/
 *.pyc
+*.py[cod]
 
 # Ignore virtual environments
 venv/
 .venv/
 
-# Ignore generated output images
-outputs/
+# Original Sentinel-2 satellite datasets
+data/raw/
 
 # Ignore temporary files
 *.tmp
