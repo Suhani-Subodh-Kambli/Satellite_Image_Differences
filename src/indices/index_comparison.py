@@ -1,16 +1,13 @@
+
 """
 Module: index_comparison.py
 
 Purpose:
-    Compare NDVI and NDWI values between two Sentinel-2 dates.
-    Calculate temporal difference maps using:
-        Difference = 2022 index - 2021 index
+Compare NDVI and NDWI between two satellite dates.
 
 Outputs:
-    NDVI_Difference.tif
-    NDWI_Difference.tif
-
-Only pixels valid in both dates are included.
+NDVI_difference.tif
+NDWI_difference.tif
 """
 
 from pathlib import Path
@@ -18,129 +15,122 @@ from pathlib import Path
 import numpy as np
 import rasterio
 
-
-# Find the project root directory.
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-# Define the two image acquisition dates.
-DATES = ["2021-01-27", "2022-02-01"]
-
-# Define input and output locations.
-INDEX_CONFIG = {
-    "NDVI": {
-        "folder": "ndvi",
-        "output": "NDVI_Difference.tif"
-    },
-    "NDWI": {
-        "folder": "ndwi",
-        "output": "NDWI_Difference.tif"
-    }
-}
-
 NODATA = -9999.0
 
+PROCESSED_ROOT = (
+    Path(__file__).resolve().parents[2]
+    / "data"
+    / "processed"
+    / "dynamic"
+)
 
-def calculate_difference(index_name, config):
+
+def compare_index(index_name, date_1, date_2):
     """
-    Calculate the difference between two dates for a spectral index.
+    Calculate the pixel-wise difference between two index rasters.
 
-    Args:
-        index_name: Name of the index (NDVI or NDWI).
-        config: Dictionary containing input folder and output filename.
-
-    Returns:
-        None. Saves the difference raster and prints statistics.
+    Difference = Later date - Earlier date
     """
 
-    # Construct paths for both dates.
-    earlier_path = (
-        PROJECT_ROOT / "outputs" / config["folder"]
-        / DATES[0] / f"{index_name}.tif"
+    print(f"\nComparing {index_name}...")
+
+    path_1 = PROCESSED_ROOT / date_1 / f"{index_name}.tif"
+    path_2 = PROCESSED_ROOT / date_2 / f"{index_name}.tif"
+
+    output_path = (
+        PROCESSED_ROOT
+        / f"{index_name}_difference.tif"
     )
 
-    later_path = (
-        PROJECT_ROOT / "outputs" / config["folder"]
-        / DATES[1] / f"{index_name}.tif"
-    )
+    with rasterio.open(path_1) as first, \
+         rasterio.open(path_2) as second:
 
-    output_dir = PROJECT_ROOT / "outputs" / "index_change"
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    output_path = output_dir / config["output"]
-
-    # Open both raster datasets.
-    with rasterio.open(earlier_path) as earlier, \
-            rasterio.open(later_path) as later:
-
-        # Ensure both rasters use the same spatial grid.
         if (
-            earlier.crs != later.crs
-            or earlier.transform != later.transform
-            or earlier.width != later.width
-            or earlier.height != later.height
+            first.crs != second.crs
+            or first.transform != second.transform
+            or first.width != second.width
+            or first.height != second.height
         ):
             raise ValueError(
-                f"{index_name}: Input rasters are not spatially aligned."
+                f"{index_name} rasters are not spatially aligned."
             )
 
-        # Read index values as floating-point arrays.
-        earlier_data = earlier.read(1).astype(np.float32)
-        later_data = later.read(1).astype(np.float32)
+        earlier = first.read(1).astype(np.float32)
+        later = second.read(1).astype(np.float32)
 
-        # Identify pixels that are valid in both dates.
-        valid_mask = (
-            (earlier_data != NODATA)
-            & (later_data != NODATA)
-            & np.isfinite(earlier_data)
-            & np.isfinite(later_data)
+        valid = (
+            np.isfinite(earlier)
+            & np.isfinite(later)
+            & (earlier != NODATA)
+            & (later != NODATA)
         )
 
-        if not np.any(valid_mask):
-            raise ValueError(
-                f"{index_name}: No common valid pixels found."
-            )
-
-        # Calculate later-date minus earlier-date values.
         difference = np.full(
-            earlier_data.shape, NODATA, dtype=np.float32
+            earlier.shape,
+            NODATA,
+            dtype=np.float32
         )
 
-        difference[valid_mask] = (
-            later_data[valid_mask] - earlier_data[valid_mask]
+        difference[valid] = (
+            later[valid] - earlier[valid]
         )
 
-        # Prepare output raster metadata.
-        profile = earlier.profile.copy()
+        profile = first.profile.copy()
         profile.update(
+            driver="GTiff",
             count=1,
             dtype="float32",
             nodata=NODATA,
             compress="deflate"
         )
 
-        # Save the difference raster.
-        with rasterio.open(output_path, "w", **profile) as output:
-            output.write(difference, 1)
+        with rasterio.open(
+            output_path,
+            "w",
+            **profile
+        ) as destination:
 
-        # Calculate statistics using only valid pixels.
-        valid_values = difference[valid_mask]
+            destination.write(difference, 1)
+            destination.set_band_description(
+                1, f"{index_name} difference"
+            )
 
-        print(f"\n{index_name} comparison completed.")
-        print(f"Output: {output_path}")
-        print(f"Valid pixels: {valid_values.size}")
-        print(f"Minimum difference: {valid_values.min():.4f}")
-        print(f"Maximum difference: {valid_values.max():.4f}")
-        print(f"Mean difference: {valid_values.mean():.4f}")
+            destination.update_tags(
+                FORMULA="Later date - Earlier date",
+                INDEX_NAME=index_name
+            )
+
+    values = difference[
+        np.isfinite(difference) & (difference != NODATA)
+    ]
+
+    if values.size:
+        print(f"Minimum difference: {values.min():.4f}")
+        print(f"Maximum difference: {values.max():.4f}")
+        print(f"Mean difference: {values.mean():.4f}")
+        print(f"Valid pixels: {values.size}")
+
+    print(f"Saved difference raster: {output_path}")
+
+    return output_path
 
 
-def main():
-    """Run temporal comparison for NDVI and NDWI."""
+def compare_all_indices(date_1, date_2):
+    """Compare NDVI and NDWI for the two dates."""
 
-    for index_name, config in INDEX_CONFIG.items():
-        calculate_difference(index_name, config)
+    compare_index("NDVI", date_1, date_2)
+    compare_index("NDWI", date_1, date_2)
 
-    print("\nIndex comparison completed successfully.")
+    print("\nIndex comparison completed.")
 
 
 if __name__ == "__main__":
-    main()
+
+    from src.pipeline.input_handler import get_user_inputs
+
+    inputs = get_user_inputs()
+
+    compare_all_indices(
+        inputs["date_1"]["date"],
+        inputs["date_2"]["date"]
+    )

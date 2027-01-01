@@ -3,15 +3,16 @@
 Module: reflectance.py
 
 Purpose:
-Convert cropped Sentinel-2 Level-2A digital numbers (DN)
-into surface reflectance using metadata quantification
-values and band-specific BOA offsets.
+Convert preprocessed satellite spectral bands into
+surface reflectance values.
 
-Input:
-Processed four-band GeoTIFF files and original SAFE metadata.
+Supported inputs:
+1. Sentinel-2 SAFE: uses XML quantification and BOA offsets.
+2. GeoTIFF: supports reflectance values scaled between
+   0 and 1, or between 0 and 10000.
 
 Output:
-Surface reflectance GeoTIFF files for both acquisition dates.
+Four-band surface reflectance GeoTIFF for each date.
 """
 
 from pathlib import Path
@@ -20,49 +21,37 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import rasterio
 
-from src.data.dataset_check import (
-    PROJECT_ROOT,
-    DATASET_PATHS,
-)
+from src.data.dataset_check import PROJECT_ROOT
 
 
-# Input and output directories.
 PROCESSED_ROOT = (
-    PROJECT_ROOT / "data" / "processed" / "mumbai"
+    PROJECT_ROOT / "data" / "processed" / "dynamic"
 )
 
-# Band names and their Sentinel-2 metadata band IDs.
 BAND_IDS = {
     "B02": 1,
     "B03": 2,
     "B04": 3,
-    "B08": 7,
+    "B08": 7
 }
 
 BAND_NAMES = list(BAND_IDS.keys())
 
-# No-data value used by the preprocessing module.
 NODATA = -9999.0
 
 
 def find_metadata_file(safe_folder):
     """
-    Locate the product-level Sentinel-2 metadata XML file.
-
-    Args:
-        safe_folder: Extracted SAFE product directory.
-
-    Returns:
-        Path to MTD_MSIL2A.xml.
-
-    Raises:
-        FileNotFoundError: If the metadata file is missing.
+    Locate the Sentinel-2 product metadata XML file.
     """
-    matches = list(safe_folder.rglob("MTD_MSIL2A.xml"))
+
+    matches = list(
+        safe_folder.rglob("MTD_MSIL2A.xml")
+    )
 
     if not matches:
         raise FileNotFoundError(
-            f"MTD_MSIL2A.xml not found in {safe_folder}"
+            f"SAFE metadata not found in {safe_folder}"
         )
 
     return matches[0]
@@ -70,21 +59,15 @@ def find_metadata_file(safe_folder):
 
 def read_reflectance_metadata(xml_path):
     """
-    Read the quantification value and BOA band offsets.
-
-    Args:
-        xml_path: Path to the product metadata XML file.
-
-    Returns:
-        Quantification value and dictionary of band offsets.
+    Read the BOA quantification value and band offsets.
     """
+
     tree = ET.parse(xml_path)
     root = tree.getroot()
 
     quantification = None
     offsets = {}
 
-    # Iterate through XML elements without depending on namespaces.
     for element in root.iter():
 
         tag = element.tag.split("}")[-1]
@@ -93,129 +76,195 @@ def read_reflectance_metadata(xml_path):
             quantification = float(element.text)
 
         elif tag == "BOA_ADD_OFFSET":
+
             band_id = element.attrib.get("band_id")
 
             if band_id is not None:
                 offsets[int(band_id)] = float(element.text)
 
-    if quantification is None or quantification == 0:
+    if not quantification:
         raise ValueError(
-            f"Invalid BOA quantification value in {xml_path}"
+            "Invalid BOA quantification value."
         )
 
     return quantification, offsets
 
 
-def check_spatial_alignment():
+def check_spatial_alignment(dataset_1, dataset_2):
     """
-    Verify that both processed images use the same spatial grid.
-
-    Matching dimensions alone are not sufficient. CRS and
-    affine transforms must also match.
+    Check whether the two processed images share the same grid.
     """
-    reference_profile = None
 
-    for date in DATASET_PATHS:
-        image_path = (
-            PROCESSED_ROOT
-            / date
-            / "spectral_bands_masked.tif"
-        )
+    paths = [
+        PROCESSED_ROOT / dataset_1["date"]
+        / "spectral_bands_masked.tif",
 
-        with rasterio.open(image_path) as dataset:
+        PROCESSED_ROOT / dataset_2["date"]
+        / "spectral_bands_masked.tif"
+    ]
+
+    reference_grid = None
+
+    for path in paths:
+
+        with rasterio.open(path) as source:
 
             current_grid = (
-                dataset.crs,
-                dataset.transform,
-                dataset.width,
-                dataset.height,
+                source.crs,
+                source.transform,
+                source.width,
+                source.height
             )
 
-            if reference_profile is None:
-                reference_profile = current_grid
+            if reference_grid is None:
+                reference_grid = current_grid
 
-            elif current_grid != reference_profile:
+            elif current_grid != reference_grid:
                 raise ValueError(
-                    f"Spatial grids do not match for {date}. "
-                    "Additional alignment is required."
+                    "Processed images do not share "
+                    "the same spatial grid."
                 )
 
     print("Spatial alignment check passed.")
 
 
-def convert_date(date, safe_folder):
+def get_geotiff_scale():
     """
-    Convert one acquisition date from DN to surface reflectance.
+    Ask the user how GeoTIFF pixel values are encoded.
 
-    Formula:
-        Reflectance = (DN + BOA offset) / Quantification value
+    Option 1: Reflectance between 0 and 1.
+    Option 2: Reflectance scaled between 0 and 10000.
     """
+
+    print("\nGeoTIFF reflectance scale:")
+    print("1. Already scaled between 0 and 1")
+    print("2. Scaled between 0 and 10000")
+
+    while True:
+
+        choice = input(
+            "Select the correct scale (1 or 2): "
+        ).strip()
+
+        if choice == "1":
+            return 1.0
+
+        if choice == "2":
+            return 10000.0
+
+        print("Invalid choice. Enter 1 or 2.")
+
+
+def convert_date(dataset):
+    """
+    Convert the four preprocessed bands into surface reflectance.
+
+    SAFE inputs use metadata-based conversion.
+    GeoTIFF inputs use the scale selected by the user.
+    """
+
+    date = dataset["date"]
+    dataset_format = dataset["format"]
+
     print(f"\nConverting reflectance: {date}")
+    print(f"Input format: {dataset_format}")
 
-    xml_path = find_metadata_file(safe_folder)
-
-    quantification, offsets = read_reflectance_metadata(
-        xml_path
-    )
-
-    print(f"Quantification value: {quantification}")
-
-    # Read the cropped spectral bands.
     input_path = (
-        PROCESSED_ROOT
-        / date
-        / "spectral_bands_masked.tif"
+        PROCESSED_ROOT / date /
+        "spectral_bands_masked.tif"
     )
 
     output_path = (
-        PROCESSED_ROOT
-        / date
-        / "surface_reflectance.tif"
+        PROCESSED_ROOT / date /
+        "surface_reflectance.tif"
     )
+
+    # Determine the appropriate conversion method.
+    if dataset_format == "SAFE":
+
+        xml_path = find_metadata_file(
+            dataset["folder"]
+        )
+
+        quantification, offsets = read_reflectance_metadata(
+            xml_path
+        )
+
+        print(
+            f"BOA quantification value: {quantification}"
+        )
+
+        scale = None
+
+    elif dataset_format == "GeoTIFF":
+
+        quantification = None
+        offsets = {}
+        scale = get_geotiff_scale()
+
+    else:
+        raise ValueError(
+            f"Unsupported dataset format: {dataset_format}"
+        )
 
     with rasterio.open(input_path) as source:
 
         profile = source.profile.copy()
         output_bands = []
 
-        for index, band_name in enumerate(BAND_NAMES, start=1):
+        for index, band_name in enumerate(
+            BAND_NAMES,
+            start=1
+        ):
 
-            # Read one band and preserve its no-data mask.
-            dn = source.read(index).astype(np.float32)
-
-            valid = (
-                np.isfinite(dn) &
-                (dn != NODATA)
+            # Read one spectral band.
+            values = source.read(index).astype(
+                np.float32
             )
 
-            # Use zero offset only when metadata does not
-            # contain an offset for this band.
-            band_id = BAND_IDS[band_name]
-            offset = offsets.get(band_id, 0.0)
-
-            if band_id not in offsets:
-                print(
-                    f"Note: No offset found for {band_name}; "
-                    "using zero."
-                )
+            # Preserve invalid and no-data pixels.
+            valid = (
+                np.isfinite(values) &
+                (values != NODATA)
+            )
 
             reflectance = np.full(
-                dn.shape,
+                values.shape,
                 NODATA,
                 dtype=np.float32
             )
 
-            reflectance[valid] = (
-                dn[valid] + offset
-            ) / quantification
+            if dataset_format == "SAFE":
+
+                band_id = BAND_IDS[band_name]
+
+                offset = offsets.get(
+                    band_id,
+                    0.0
+                )
+
+                # Sentinel-2 L2A reflectance formula.
+                reflectance[valid] = (
+                    values[valid] + offset
+                ) / quantification
+
+                print(
+                    f"{band_name}: BOA offset = {offset}"
+                )
+
+            else:
+
+                # Convert the selected GeoTIFF scale.
+                reflectance[valid] = (
+                    values[valid] / scale
+                )
+
+                print(
+                    f"{band_name}: GeoTIFF divisor = {scale}"
+                )
 
             output_bands.append(reflectance)
 
-            print(
-                f"{band_name}: BOA offset = {offset}"
-            )
-
-        # Save four reflectance bands with geospatial metadata.
         profile.update(
             driver="GTiff",
             dtype="float32",
@@ -234,29 +283,64 @@ def convert_date(date, safe_folder):
                 output_bands,
                 start=1
             ):
-                destination.write(band_data, index)
+
+                destination.write(
+                    band_data,
+                    index
+                )
+
                 destination.set_band_description(
                     index,
                     BAND_NAMES[index - 1]
                 )
 
             destination.update_tags(
-                DATA_VALUES="Sentinel-2 BOA surface reflectance",
-                QUANTIFICATION_VALUE=str(quantification)
+                INPUT_FORMAT=dataset_format,
+                DATA_VALUES="Surface reflectance",
+                CONVERSION_METHOD=(
+                    "SAFE metadata offsets"
+                    if dataset_format == "SAFE"
+                    else "GeoTIFF scale conversion"
+                )
             )
 
-    print(f"Saved: {output_path}")
+    print(f"Saved surface reflectance: {output_path}")
+
+
+def convert_pair(inputs):
+    """
+    Convert both acquisition dates into surface reflectance.
+    """
+
+    dataset_1 = inputs["date_1"]
+    dataset_2 = inputs["date_2"]
+
+    check_spatial_alignment(
+        dataset_1,
+        dataset_2
+    )
+
+    convert_date(dataset_1)
+    convert_date(dataset_2)
+
+    print(
+        "\nSurface reflectance conversion completed."
+    )
 
 
 def main():
-    """Validate spatial grids and convert both acquisition dates."""
+    """
+    Collect inputs, preprocess and convert reflectance.
+    """
 
-    check_spatial_alignment()
+    from src.pipeline.input_handler import get_user_inputs
+    from src.data.preprocessing import preprocess_pair
 
-    for date, safe_folder in DATASET_PATHS.items():
-        convert_date(date, safe_folder)
+    inputs = get_user_inputs()
 
-    print("\nSurface reflectance conversion completed.")
+    preprocess_pair(inputs)
+
+    convert_pair(inputs)
 
 
 if __name__ == "__main__":

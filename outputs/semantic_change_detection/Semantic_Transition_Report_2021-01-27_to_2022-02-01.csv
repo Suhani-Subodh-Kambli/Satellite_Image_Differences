@@ -1,0 +1,12 @@
+From Class,To Class,Transition Code,Pixel Count,Area (square metres),Area (hectares)
+Vegetation,Vegetation,11,293,29300.0,2.93
+Vegetation,Built-up,12,139,13900.0,1.39
+Vegetation,Bare land,13,1,100.0,0.01
+Built-up,Vegetation,21,73,7300.0,0.73
+Built-up,Built-up,22,869,86900.0,8.69
+Built-up,Bare land,23,5,500.0,0.05
+Bare land,Vegetation,31,2,200.0,0.02
+Bare land,Built-up,32,41,4100.0,0.41
+Bare land,Bare land,33,34,3400.0,0.34
+Water,Built-up,42,7,700.0,0.07
+Water,Bare land,43,4,400.0,0.04

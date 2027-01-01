@@ -1,0 +1,21 @@
+SATELLITE IMAGE CHANGE DETECTION REPORT
+=======================================================
+
+Execution date: 2026-12-30 17:08:44.213852
+Earlier image date: 2021-01-27
+Later image date: 2022-02-01
+
+STAGE EXECUTION TIMES
+-------------------------------------------------------
+Satellite image preprocessing: 744.49 ms
+Surface reflectance conversion: 86.17 ms
+NDVI calculation: 69.37 ms
+NDWI calculation: 36.10 ms
+NDVI and NDWI comparison: 41.30 ms
+Semantic feature-stack preparation: 43.49 ms
+Dynamic semantic reference-label preparation: 62.31 ms
+Random Forest semantic classification: 356.26 ms
+Semantic change detection: 18.47 ms
+Visualization map generation: 9154.35 ms
+
+Total execution time: 10621.69 ms

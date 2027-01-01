@@ -1,4 +1,14 @@
-numpy
-opencv-python
-scikit-image
-matplotlib
+# Core raster and geospatial processing
+numpy>=1.26,<3
+rasterio>=1.3.9
+scikit-learn>=1.4
+
+# Image processing and spectral analysis
+opencv-python-headless>=4.9
+scikit-image>=0.22
+
+# Visualizations and interactive interface
+matplotlib>=3.8
+streamlit>=1.32
+
+# Tabular report handling is provided by Python's standard library (csv).
